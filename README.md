@@ -21,6 +21,15 @@ GigaClevo is an experimental Linux DKMS driver that integrates Clevo ACPI/WMI co
 
 Tested model: Gigabyte G6 KF (single-zone RGB, CLV0001). Other models have not been validated. GigaClevo 0.4-1 was tested by the owner on Arch Linux. The 0.4-2 packages were built and checked for identical driver payloads; installation on Debian and Fedora and physical testing of the revised release are pending.
 
+## Recommended companion: TUXEDO Control Center
+
+The driver can expose Linux RGB and sensor interfaces while the firmware
+handles automatic cooling without TCC. For the best experience, install
+the original [TUXEDO Control Center](https://github.com/tuxedocomputers/tuxedo-control-center)
+to select RGB colors, lighting profiles and custom fan curves through a
+graphical interface. Standalone operation has not been tested end-to-end;
+the verified G6 KF setup uses TCC.
+
 ## Downloads and installation
 
 Download the packages and SHA256SUMS-0.4-2 from [Releases](https://github.com/misha908473-sketch/GigaClevo/releases).
