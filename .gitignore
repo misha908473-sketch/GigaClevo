@@ -11,3 +11,7 @@ src/
 modules.order
 Module.symvers
 .tmp_versions/
+*.deb
+*.rpm
+CONTROL-CENTER-6.085.md
+HANDOFF.md

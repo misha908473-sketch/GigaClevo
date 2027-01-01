@@ -1,98 +1,75 @@
-# GigaClevo 0.1
+<h1 align="center">⚡ VIBE CODED / ВАЙБ-КОД ⚡</h1>
 
-Экспериментальный драйвер Linux для **GIGABYTE G6 KF** с ACPI-устройством
-`CLV0001`. Работает через штатный интерфейс PWM оригинального TUXEDO Control
-Center 3.2.0. Сборка и тесты с имитацией оборудования прошли. Испытаний
-на ноутбуке пока не было.
+<p align="center"><strong>English</strong> · <a href="README.ru.md">🇷🇺 Русский</a></p>
 
-## Что входит
+# GigaClevo 0.4
 
-Пакет DKMS собирает пять модулей. Контроль вентиляторов встроен в
-`clevo_acpi`. Остальные модули — `clevo_wmi`, `tuxedo_keyboard`,
-`tuxedo_io` и `tuxedo_compatibility_check`. Подсветка RGB, обработка клавиш,
-восстановление подсветки после сна и интерфейс `/dev/tuxedo_io` остаются
-в коде Clevo. Доступность конкретных клавиш зависит от прошивки.
-Отдельный демон gigactl и патч TCC не нужны.
+**A symbiosis of clevo-drivers and gigactl, with native TUXEDO Control Center support.**
 
-* Точный фильтр DMI в `driver/gigaclevo_model.h` разрешает новую логику только
-  для G6 KF. На других моделях действуют исходные проверки TUXEDO. Поддержка
-  G5 и остальных G6 не заявлена.
-* Датчики `hwmon` с именем `tuxedo` предоставляют `temp1_input`, `temp2_input`
-  в тысячных долях °C, `fan1_input`, `fan2_input` в об/мин и метки cpu/gpu.
-  Период тахометра читается из EC с повторной проверкой старшего байта.
-  Обороты рассчитываются приближённо как 2156220 / период.
-* Оригинальный TCC 3.2.0 выбирает [PWM](https://github.com/tuxedocomputers/tuxedo-control-center/blob/v3.2.0/src/service-app/classes/FanControlPwm.ts)
-  перед старым интерфейсом Clevo. Его [код hwmon](https://github.com/tuxedocomputers/tuxedo-control-center/blob/v3.2.0/src/service-app/classes/FanControlHwmon.ts)
-  показывает процент от максимальных оборотов. Метод выдачи RPM возвращает
-  −1. Обороты доступны в Linux через hwmon и lm-sensors.
-  Значения `fan_max=6000,6000` — предварительная шкала для TCC. Для точных
-  процентов нужны измеренные максимальные обороты обоих вентиляторов и
-  соответствующий параметр модуля `clevo_acpi`. Шкала не ограничивает PWM.
-* TCC пишет `fan1_pwm_enable`, `fan2_pwm_enable` и `fan1_pwm`, `fan2_pwm`
-  в `/sys/bus/platform/devices/tuxedo_fan_control/`. В режиме 1 драйвер ждёт
-  задания для обоих каналов. Затем каждое изменение отправляет общую пару
-  через Clevo ACPI 0x68. Минимум — 64 из 255, остановка не предусмотрена.
-  Чтение PWM возвращает текущие значения EC. Режим 2 для любого канала
-  запрашивает автоматическое управление обоими вентиляторами через 0x69.
-  Прямых записей в регистры EC нет.
+> ✅ **GIGABYTE G6 KF — working on real hardware.** The owner confirmed GigaClevo 0.4-1 preserves the selected keyboard color throughout boot, with no white flash, and remembers subsequent color changes automatically.
 
-## Ограничения и защита
+GigaClevo is an experimental Linux DKMS driver that integrates Clevo ACPI/WMI control, gigactl's EC telemetry and RGB protocol, and the original TUXEDO Control Center (TCC). The current 0.4-2 revision keeps ACPI fan control and removes experimental direct EC fan writes.
 
-Только один процесс может задавать скорости. На G6 KF старые команды
-записи вентиляторов через ioctl возвращают EBUSY. Нельзя параллельно
-запускать gigactl, NBFC или другие средства записи в EC — прямой доступ
-сторонних программ этот драйвер заблокировать не может.
+## Benefits
 
-При 90 °C CPU, 85 °C GPU, недоступном датчике, ошибке команды или отсутствии
-опроса любой температуры владельцем дольше 10 секунд драйвер запрашивает
-возврат к автоматике. Проверка выполняется раз в секунду в ручном режиме.
-При ошибке передачи управления запрос повторяется. Перед сном, выключением
-и выгрузкой также запрашивается автоматика. Физическое исполнение команды
-прошивкой не подтверждено. Пороги выбраны консервативно и не откалиброваны
-на оборудовании. Нулевое показание спящей GPU тоже отключит ручной режим.
-После срабатывания защиты требуется заново включить управление в TCC.
-Если модуль загружен после запуска tccd, службе нужно заново обнаружить PWM.
+- **Seamless keyboard lighting from boot to desktop** — no white flash during Linux startup on the tested G6 KF.
+- RGB and brightness controlled by original TCC. Automatically remembers the last explicitly selected color.
+- Three RGB calibration profiles: Clevo, balanced, and native.
+- TCC fan curves, independent CPU/GPU cooling, actual temperature, RPM and PWM readings.
+- Watchdog requests firmware fan control on thermal or communication faults.
+- Standard Linux LED and hwmon interfaces. No TCC patches or separate gigactl daemon required.
 
-## Сборка без установки
+Tested model: Gigabyte G6 KF (single-zone RGB, CLV0001). Other models have not been validated. GigaClevo 0.4-1 was tested by the owner on Arch Linux. The 0.4-2 packages were built and checked for identical driver payloads; installation on Debian and Fedora and physical testing of the revised release are pending.
 
-Для проверки модулей укажите подготовленное дерево заголовков ядра x86_64.
-В проекте использовались отдельные заголовки Debian Linux 6.12.117.
+## Downloads and installation
+
+Download the packages and SHA256SUMS-0.4-2 from [Releases](https://github.com/misha908473-sketch/GigaClevo/releases).
+
+| Distribution | Package | Install |
+|---|---|---|
+| Arch Linux x86_64 | gigaclevo-dkms-0.4-2-x86_64.pkg.tar.zst | `sudo pacman -U ./gigaclevo-dkms-0.4-2-x86_64.pkg.tar.zst` |
+| Debian amd64 | gigaclevo-dkms_0.4-2_amd64.deb | `sudo apt install ./gigaclevo-dkms_0.4-2_amd64.deb` |
+| Fedora x86_64 | gigaclevo-dkms-0.4-2.fc.x86_64.rpm | `sudo dnf install ./gigaclevo-dkms-0.4-2.fc.x86_64.rpm` |
+
+You need DKMS and matching kernel headers (Arch linux-headers or the corresponding kernel headers, Debian linux-headers for your kernel, Fedora kernel-devel). Back up your currently working driver package. Stop TCC before updating. Remove any conflicting manually installed Clevo/TUXEDO modules using their original installation method. Keep the original TCC application.
+
+After installation, run `dkms status` and confirm that GigaClevo 0.4-2 is installed for your kernel before rebooting. Secure Boot configurations may require module signing. The RGB persistence service starts automatically on boot. Choose your color in TCC.
+
+On Arch, roll back to the previously working 0.4-1 package with `sudo pacman -U ./gigaclevo-dkms-0.4-1-x86_64.pkg.tar.zst`, verify DKMS, and reboot. Remove the obsolete `clevo_acpi.direct_fans` parameter if you previously added it.
+
+## Useful commands
+
+| Command | Purpose |
+|---|---|
+| `gigaclevo status` | Read temperatures, RPM, PWM, watchdog, TCC ownership, RGB status |
+| `gigaclevo rgb-profile` | Show the current RGB calibration |
+| `sudo gigaclevo rgb-profile clevo` | Neutral white with Clevo correction (default) |
+| `sudo gigaclevo rgb-profile balanced` | Intermediate correction |
+| `sudo gigaclevo rgb-profile native` | Full native RGB range |
+| `gigaclevo boot-effect` | Check whether the firmware reports support for the boot effect |
+| `sudo gigaclevo boot-effect override` / `default` | Send a firmware effect request (experimental, optional) |
+
+Regular RGB changes and persistence require no terminal commands. The boot-effect request only confirms delivery to ACPI. Firmware behavior before Linux loads is hardware dependent; the driver does not program arbitrary persistent BIOS colors.
+
+Fan control uses Clevo ACPI exclusively. Telemetry still uses the documented EC registers. TCC displays the percentage of RPM relative to its configured maximum; the CLI shows actual PWM and RPM. The temporary minimum manual speed is 64/255 for safety; the 6000 RPM scale is uncalibrated. Avoid concurrent EC-writing utilities.
+
+An experimental direct RGB backend can be selected temporarily with kernel parameter `clevo_acpi.direct_rgb=1`. ACPI RGB is the default.
+
+## Development
 
 ```sh
 make test
+make test-tcc
 make modules KDIR=/path/to/prepared/kernel/headers
 make dist
-makepkg
 ```
 
-Последняя команда предназначена для Arch Linux. Она создаёт пакет
-`gigaclevo-dkms` без его установки. Исходный архив уже приложен. После
-изменения исходников обновите контрольную сумму архива в PKGBUILD.
-Пакет заменяет конфликтующие пакеты Clevo/TUXEDO с одноимёнными модулями.
-Он охватывает только нужную для Clevo часть исходного набора.
-Загрузка модулей, установка и изменение служб в тесты не входят.
+The test suite uses simulated EC and sysfs, plus original TCC 3.2.0 PWM classes. Download the two FanControl classes into .build as described in the [Russian technical documentation](README.ru.md) to run make test-tcc. DKMS modules were compiled against Linux 6.12.117 headers. Packages contain source and build on the target kernel.
 
-## Проверка с кодом TCC
+Arch packaging uses PKGBUILD. Debian and Fedora packaging are in packaging/. The 0.4-2 source archive includes module sources and the RGB persistence service.
 
-Для повторения проверки нужны Node.js с `stripTypeScriptTypes` и два
-исходных файла TCC 3.2.0. Тест сверяет SHA-256, подставляет имитацию
-базового класса, файловой системы и поиска hwmon. Он исполняет методы
-обоих классов TCC без обращения к реальному sysfs.
+## Credits and license
 
-```sh
-mkdir -p .build
-for name in FanControlHwmon FanControlPwm; do
-    curl -q -fsSL "https://raw.githubusercontent.com/tuxedocomputers/tuxedo-control-center/v3.2.0/src/service-app/classes/$name.ts" -o ".build/$name.ts"
-done
-make test-tcc
-```
+GigaClevo is based on [tuxedo-drivers v4.25.0](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers), inspired by [clevo-drivers](https://github.com/nick42d/clevo-drivers), and implements the published [gigactl EC protocol](https://github.com/smairio/gigactl/blob/main/docs/PROTOCOL.md). It works with [TUXEDO Control Center](https://github.com/tuxedocomputers/tuxedo-control-center).
 
-## Происхождение
-
-База — [tuxedo-drivers v4.25.0](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers/-/tree/v4.25.0)
-под GPL-2.0-or-later. По образцу [clevo-drivers](https://github.com/nick42d/clevo-drivers)
-адаптированы проверка совместимости и упаковка DKMS. Для GigaClevo
-добавлены отдельные заголовки, изменены clevo_acpi.c, tuxedo_io.c,
-tuxedo_compatibility_check.c и Kbuild. Карта регистров, формула тахометра
-и формат команд взяты из [протокола gigactl](https://github.com/smairio/gigactl/blob/main/docs/PROTOCOL.md)
-и [gfan](https://github.com/smairio/gigactl/blob/main/gfan).
+GPL-2.0-or-later. See [LICENSE](LICENSE).

@@ -1,0 +1,15 @@
+[Unit]
+Description=Restore and remember GigaClevo keyboard lighting
+After=systemd-modules-load.service
+Before=tccd.service
+
+[Service]
+Type=simple
+StateDirectory=gigaclevo
+ExecStartPre=-/usr/bin/gigaclevo restore-tracked-rgb
+ExecStart=/usr/bin/gigaclevo track-rgb
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

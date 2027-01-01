@@ -1,0 +1,129 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -eu
+control=/sys/bus/platform/devices/tuxedo_fan_control
+led=/sys/class/leds/rgb:kbd_backlight
+state=/var/lib/gigaclevo/rgb
+
+rgb_ready() {
+    [[ ! -r $led/rgb_ready || $(<"$led/rgb_ready") == 1 ]]
+}
+read_rgb() {
+    rgb_ready || return 1
+    read -r r g b extra < "$led/multi_intensity"
+    read -r level < "$led/brightness"
+    valid_rgb
+}
+valid_rgb() {
+    local value
+    [[ -z $extra ]] || return 1
+    for value in "$r" "$g" "$b" "$level"; do
+        [[ $value =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( value <= 255 )) || return 1
+    done
+}
+
+save_rgb() {
+    rgb_ready || return 0
+    read_rgb || return 1
+    local current="$r $g $b $level" profile
+    if [[ ! -f $state || $(<"$state") != "$current" ]]; then
+        printf '%s\n' "$current" > "$state.new"
+        mv -f "$state.new" "$state"
+    fi
+    if [[ -r $control/rgb_profile ]]; then
+        profile=$(<"$control/rgb_profile")
+        if [[ ! -f $state.profile || $(<"$state.profile") != "$profile" ]]; then
+            printf '%s\n' "$profile" > "$state.profile.new"
+            mv -f "$state.profile.new" "$state.profile"
+        fi
+    fi
+}
+
+[[ ${1:-status} == track-rgb || -r $control/status ]] || { echo 'GigaClevo 0.4: driver unavailable' >&2; exit 1; }
+case "${1:-status}" in
+    status)
+        read -r fans rgb mode owner watchdog fault < "$control/status"
+        printf 'GigaClevo 0.4-2\n%s %s %s %s %s %s\n' "$fans" "$rgb" "$mode" "$owner" "$watchdog" "$fault"
+        pid=$(systemctl show -p MainPID --value tccd.service 2>/dev/null || :)
+        if [[ $mode == mode=manual && $pid =~ ^[1-9][0-9]*$ && $owner == "owner=$pid" ]]; then
+            echo 'TCC control: active'
+        else
+            echo 'TCC control: not confirmed'
+        fi
+        for hw in "$control"/hwmon/hwmon*; do
+            [[ -f $hw/name && $(<"$hw/name") == tuxedo ]] || continue
+            for i in 1 2; do
+                temp='--' rpm='--' duty='--'
+                if read -r t 2>/dev/null < "$hw/temp${i}_input"; then temp=$((t / 1000)); fi
+                if read -r n 2>/dev/null < "$hw/fan${i}_input"; then rpm=$n; fi
+                if read -r d 2>/dev/null < "$control/fan${i}_pwm"; then duty=$(((d * 100 + 127) / 255)); fi
+                printf '%s  %s°C  %s RPM  %s%% PWM\n' "$(<"$hw/fan${i}_label")" "$temp" "$rpm" "$duty"
+            done
+        done
+        if [[ -r $control/rgb_profile ]]; then
+            printf 'RGB profile: %s\n' "$(<"$control/rgb_profile")"
+        fi
+        if ! rgb_ready; then
+            echo 'RGB: firmware color preserved until first explicit color'
+        elif [[ -r $led/multi_intensity ]] && read_rgb; then
+            printf 'RGB #%02X%02X%02X  brightness %d%%\n' "$r" "$g" "$b" "$(((level * 100 + 127) / 255))"
+        fi
+        ;;
+    rgb-profile)
+        if [[ $# == 1 ]]; then
+            cat "$control/rgb_profile"
+            exit
+        fi
+        [[ $# == 2 ]] || exit 2
+        case "$2" in clevo|balanced|native) ;; *) echo 'Use clevo, balanced or native' >&2; exit 2;; esac
+        printf '%s\n' "$2" > "$control/rgb_profile"
+        if read_rgb; then
+            printf '%d\n' "$level" > "$led/brightness"
+        fi
+        ;;
+    boot-effect)
+        if [[ $# == 1 ]]; then
+            if [[ $(<"$control/boot_effect_supported") == 1 ]]; then
+                echo 'Boot effect supported by firmware'
+            else
+                echo 'Boot effect unsupported'
+            fi
+            exit
+        fi
+        [[ $# == 2 ]] || exit 2
+        case "$2" in override) flag=1;; default) flag=0;; *) echo 'Use override or default' >&2; exit 2;; esac
+        [[ $(<"$control/boot_effect_supported") == 1 ]] || { echo 'Boot effect unsupported' >&2; exit 1; }
+        printf '%d\n' "$flag" > "$control/boot_effect"
+        echo 'Firmware request sent. Verify at next cold boot.'
+        ;;
+    save-rgb)
+        save_rgb
+        ;;
+    track-rgb)
+        trap 'if [[ -r $led/rgb_ready ]] && rgb_ready; then save_rgb || :; fi; exit 0' TERM INT
+        while true; do
+            if [[ -r $control/status && -r $led/rgb_ready ]] && rgb_ready; then
+                save_rgb || exit 1
+                # Only a color seen through the 0.4 handoff is trusted on startup.
+                [[ -f $state.tracked ]] || touch "$state.tracked"
+            fi
+            sleep 1
+        done
+        ;;
+    restore-rgb|restore-tracked-rgb)
+        if [[ $1 == restore-tracked-rgb && ! -f $state.tracked ]]; then
+            exit 0
+        fi
+        [[ -f $state ]] || exit 0
+        read -r r g b level extra < "$state"
+        valid_rgb
+        if [[ -f $state.profile ]]; then
+            read -r profile < "$state.profile"
+            case "$profile" in clevo|balanced|native) ;; *) exit 1;; esac
+            printf '%s\n' "$profile" > "$control/rgb_profile"
+        fi
+        printf '%d\n' "$level" > "$led/brightness"
+        printf '%d %d %d\n' "$r" "$g" "$b" > "$led/multi_intensity"
+        ;;
+    *) echo 'Usage: gigaclevo status | rgb-profile [clevo|balanced|native] | boot-effect [override|default]' >&2; exit 2 ;;
+esac
