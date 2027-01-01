@@ -5,7 +5,7 @@
 
 **A symbiosis of clevo-drivers and gigactl for the original TUXEDO Control Center.**
 
-✅ Tested on **GIGABYTE G6 KF** with Arch Linux (0.4-1).
+✅ Tested on **GIGABYTE G6 KF** with Arch Linux.
 
 GigaClevo is a Linux DKMS driver that provides RGB keyboard lighting, fan control and hardware monitoring for Clevo-based Gigabyte notebooks.
 
@@ -28,15 +28,15 @@ For the best experience, install the original [TUXEDO Control Center](https://gi
 
 [Latest release and checksums](https://github.com/misha908473-sketch/GigaClevo/releases/latest)
 
-| Distribution | Install package 0.4-2 |
+| Distribution | Install package |
 |---|---|
 | Arch Linux x86_64 | `sudo pacman -U ./gigaclevo-dkms-0.4-2-x86_64.pkg.tar.zst` |
 | Debian amd64 | `sudo apt install ./gigaclevo-dkms_0.4-2_amd64.deb` |
 | Fedora x86_64 | `sudo dnf install ./gigaclevo-dkms-0.4-2.fc.x86_64.rpm` |
 
-Install DKMS and matching kernel headers. Back up your working driver, stop TCC before updating and remove conflicting manually installed modules. Run `dkms status` before rebooting; it must show GigaClevo installed for your kernel. Secure Boot may require module signing. The tested Arch 0.4-1 package is available for rollback.
+Install DKMS and matching kernel headers. Back up your working driver, stop TCC before updating and remove conflicting manually installed modules. Run `dkms status` before rebooting; it must show GigaClevo installed for your kernel. Secure Boot may require module signing. A previously tested Arch package is available for rollback.
 
-All three 0.4-2 packages were built and tested with simulated hardware. Installation on Debian/Fedora and hardware validation of this revised release are pending.
+All three current packages were built and tested with simulated hardware. Installation on Debian/Fedora and hardware validation of this revised release are pending.
 
 ## Useful commands
 
