@@ -38,6 +38,50 @@ GigaClevo — Linux-драйвер DKMS для управления RGB-подс
 
 Все три текущих пакета собраны и проверены на имитации оборудования. Установка на Debian/Fedora и аппаратное испытание этой ревизии пока не проводились.
 
+## Сборка из исходников (другие Linux-дистрибутивы)
+
+Требования — Linux x86_64, Git, GCC, GNU Make, DKMS, заголовки установленного
+ядра и systemd для автоматического сохранения RGB. Перед установкой остановите
+TCC и удалите конфликтующие драйверы Clevo/TUXEDO тем способом, которым они
+были установлены.
+
+```sh
+git clone https://github.com/misha908473-sketch/GigaClevo.git
+cd GigaClevo
+make test
+make modules KDIR="/lib/modules/$(uname -r)/build"
+```
+
+Так можно собрать пять модулей ядра локально. Для установки через DKMS
+с автоматической пересборкой после обновления ядра:
+
+```sh
+make dist
+mkdir -p .build/manual-install
+tar -xzf gigaclevo-0.4-2.tar.gz -C .build/manual-install
+
+sudo install -d /usr/src/gigaclevo-0.4-2
+sudo cp -R .build/manual-install/driver/. /usr/src/gigaclevo-0.4-2/
+sudo dkms add -m gigaclevo -v 0.4-2
+sudo dkms install -m gigaclevo -v 0.4-2
+
+sudo install -Dm755 gigaclevo /usr/bin/gigaclevo
+```
+
+Для автоматического сохранения RGB в дистрибутивах с systemd установите
+службу и CLI по ожидаемому службой пути:
+
+```sh
+sudo install -Dm644 gigaclevo-rgb.service /etc/systemd/system/gigaclevo-rgb.service
+sudo systemctl daemon-reload
+sudo systemctl enable gigaclevo-rgb.service
+dkms status
+```
+
+Внутренний номер DKMS включает ревизию пакета. Перед перезагрузкой убедитесь,
+что модули установлены для вашего ядра. При Secure Boot может потребоваться
+подпись модулей. Для графического управления рекомендуется TCC.
+
 ## Полезные команды
 
 - `gigaclevo status` — текущее состояние оборудования и RGB.

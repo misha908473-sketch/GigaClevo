@@ -38,6 +38,50 @@ Install DKMS and matching kernel headers. Back up your working driver, stop TCC 
 
 All three current packages were built and tested with simulated hardware. Installation on Debian/Fedora and hardware validation of this revised release are pending.
 
+## Build from source (other Linux distributions)
+
+Requirements: x86_64 Linux, Git, GCC, GNU Make, DKMS, matching kernel headers,
+and a running systemd for automatic RGB persistence. Stop TCC and remove any
+conflicting Clevo/TUXEDO driver modules using their original installation method
+before installing.
+
+```sh
+git clone https://github.com/misha908473-sketch/GigaClevo.git
+cd GigaClevo
+make test
+make modules KDIR="/lib/modules/$(uname -r)/build"
+```
+
+This compiles the five kernel modules locally. To install through DKMS
+and get automatic rebuilding on kernel updates:
+
+```sh
+make dist
+mkdir -p .build/manual-install
+tar -xzf gigaclevo-0.4-2.tar.gz -C .build/manual-install
+
+sudo install -d /usr/src/gigaclevo-0.4-2
+sudo cp -R .build/manual-install/driver/. /usr/src/gigaclevo-0.4-2/
+sudo dkms add -m gigaclevo -v 0.4-2
+sudo dkms install -m gigaclevo -v 0.4-2
+
+sudo install -Dm755 gigaclevo /usr/bin/gigaclevo
+```
+
+For automatic RGB persistence on systemd distributions, install the provided
+service and CLI at the path expected by the service:
+
+```sh
+sudo install -Dm644 gigaclevo-rgb.service /etc/systemd/system/gigaclevo-rgb.service
+sudo systemctl daemon-reload
+sudo systemctl enable gigaclevo-rgb.service
+dkms status
+```
+
+The DKMS version includes the package revision internally. Verify that all
+modules were installed for your kernel before rebooting. On Secure Boot systems
+you may need to sign the modules. TCC is recommended for the graphical controls.
+
 ## Useful commands
 
 - `gigaclevo status` — live hardware and RGB status.
