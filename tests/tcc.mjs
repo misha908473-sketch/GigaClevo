@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 const header = readFileSync('driver/gigaclevo.h', 'utf8');
 const hwmon = '/mock/hwmon';
 const control = '/sys/bus/platform/devices/tuxedo_fan_control/';
-const tree = { [hwmon]: {}, [control]: {} };
+const tree = { [hwmon]: {}, [control]: {status: 'mode=auto'} };
 const values = { RPM: [3000, 2400], MAX_RPM: [6000, 6000], TEMPERATURE: [53000, 41000],
     LABEL: ['cpu', 'gpu'], DUTY: [128, 100], ENABLE: [2, 2] };
 for (const [, group, file, kind, i] of header.matchAll(/^GC_(SENSOR|CONTROL)\((\w+), GC_(\w+), ([01])\);/gm)) {
