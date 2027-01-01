@@ -34,7 +34,7 @@ For the best experience, install the original [TUXEDO Control Center](https://gi
 | Debian amd64 | `sudo apt install ./gigaclevo-dkms_0.4-2_amd64.deb` |
 | Fedora x86_64 | `sudo dnf install ./gigaclevo-dkms-0.4-2.fc.x86_64.rpm` |
 
-Install DKMS and matching kernel headers. Back up your working driver, stop TCC before updating and remove conflicting manually installed modules. Run `dkms status` before rebooting; it must show GigaClevo installed for your kernel. Secure Boot may require module signing. A previously tested Arch package is available for rollback.
+Install DKMS and matching kernel headers. Back up your working driver, stop TCC before updating and remove conflicting manually installed modules. Run `dkms status` before rebooting; it must show GigaClevo installed for your kernel. Secure Boot may require module signing.
 
 All three current packages were built and tested with simulated hardware. Installation on Debian/Fedora and hardware validation of this revised release are pending.
 
