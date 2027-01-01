@@ -27,7 +27,6 @@
 
 #include "tuxedo_keyboard_common.h"
 #include "clevo_interfaces.h"
-#include "clevo_leds.h"
 
 // Clevo event codes
 #define CLEVO_EVENT_KB_LEDS_DECREASE		0x81
@@ -59,6 +58,8 @@ static struct clevo_interfaces_t {
 } clevo_interfaces;
 
 static struct clevo_interface_t *active_clevo_interface;
+
+#include "clevo_leds.h"
 
 static struct tuxedo_keyboard_driver clevo_keyboard_driver;
 
@@ -979,7 +980,8 @@ static void clevo_keyboard_init(void)
 	bool performance_profile_set_workaround;
 
 	kbd_led_state.mode = param_kbd_backlight_mode;
-	set_kbd_backlight_mode(kbd_led_state.mode);
+	if (!gc_preserve_boot_rgb())
+		set_kbd_backlight_mode(kbd_led_state.mode);
 
 	clevo_evaluate_method(CLEVO_CMD_SET_EVENTS_ENABLED, 0, NULL);
 
@@ -1047,9 +1049,8 @@ static int clevo_keyboard_suspend(struct platform_device *dev, pm_message_t stat
 static int clevo_keyboard_resume(struct platform_device *dev)
 {
 	clevo_evaluate_method(CLEVO_CMD_SET_EVENTS_ENABLED, 0, NULL);
-	clevo_leds_restore_state_extern(); // Sometimes clevo devices forget their last state after
-					   // suspend, so let the kernel ensure it.
 	clevo_leds_resume(dev);
+	clevo_leds_restore_state_extern();
 	return 0;
 }
 

@@ -128,10 +128,13 @@ static int clevo_acpi_evaluate_pkgbuf(struct acpi_device *device, u8 cmd, u8 *ar
 	return status;
 }
 
+#include "gigaclevo.h"
+
 static int clevo_acpi_interface_method_call(u8 cmd, u32 arg, union acpi_object **result_value)
 {
 	int status = 0;
 
+	mutex_lock(&gc_lock);
 	if (!IS_ERR_OR_NULL(active_driver_data)) {
 		status = clevo_acpi_evaluate(active_driver_data->adev, cmd, arg, result_value);
 	} else {
@@ -141,6 +144,7 @@ static int clevo_acpi_interface_method_call(u8 cmd, u32 arg, union acpi_object *
 	}
 	// pr_debug("clevo_acpi method_call: %0#4x arg: %0#10x result: %0#10x\n", cmd, arg, !IS_ERR_OR_NULL(result_value) ? *result_value : 0);
 
+	mutex_unlock(&gc_lock);
 	return status;
 }
 
@@ -148,6 +152,7 @@ static int clevo_acpi_interface_method_call_pkgbuf(u8 cmd, u8 *arg, u32 length, 
 {
 	int status = 0;
 
+	mutex_lock(&gc_lock);
 	if (!IS_ERR_OR_NULL(active_driver_data)) {
 		status = clevo_acpi_evaluate_pkgbuf(active_driver_data->adev, cmd, arg, length, result_value);
 	} else {
@@ -156,11 +161,13 @@ static int clevo_acpi_interface_method_call_pkgbuf(u8 cmd, u8 *arg, u32 length, 
 		status = -ENODATA;
 	}
 
+	mutex_unlock(&gc_lock);
 	return status;
 }
 
 struct clevo_interface_t clevo_acpi_interface = {
 	.string_id = CLEVO_INTERFACE_ACPI_STRID,
+	.set_rgb = gc_rgb,
 	.method_call = clevo_acpi_interface_method_call,
 	.method_call_pkgbuf = clevo_acpi_interface_method_call_pkgbuf,
 };
@@ -174,7 +181,9 @@ static void clevo_acpi_notify(acpi_handle handle, u32 event, void *data)
 
 	// struct clevo_acpi_driver_data_t *clevo_acpi_driver_data;
 
+	mutex_lock(&gc_lock);
 	status = clevo_acpi_evaluate(adev, 0x01, 0, &out_obj);
+	mutex_unlock(&gc_lock);
 	if (!status) {
 			if (out_obj->type == ACPI_TYPE_INTEGER) {
 				event_value = (u32)out_obj->integer.value;
@@ -191,9 +200,6 @@ static void clevo_acpi_notify(acpi_handle handle, u32 event, void *data)
 		clevo_acpi_interface.event_callb(event);
 	}
 }
-
-
-#include "gigaclevo.h"
 
 static int clevo_platform_probe(struct platform_device *pdev)
 {
@@ -223,12 +229,11 @@ static int clevo_platform_probe(struct platform_device *pdev)
 
 	pr_debug("clevo_acpi driver add\n");
 
-	// Add this interface
-	clevo_keyboard_add_interface(&clevo_acpi_interface);
 	error = gc_start(&pdev->dev);
 	if (error)
 		dev_err(&pdev->dev, "GigaClevo fan interface failed: %d\n", error);
 
+	clevo_keyboard_add_interface(&clevo_acpi_interface);
 	pr_info("interface initialized\n");
 
 	return 0;
@@ -248,7 +253,9 @@ static void clevo_acpi_remove(struct platform_device *pdev)
 	pr_debug("clevo_acpi driver remove\n");
 	gc_stop();
 	clevo_keyboard_remove_interface(&clevo_acpi_interface);
+	mutex_lock(&gc_lock);
 	active_driver_data = NULL;
+	mutex_unlock(&gc_lock);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
 	return 0;
@@ -258,7 +265,7 @@ static void clevo_acpi_remove(struct platform_device *pdev)
 static int driver_suspend_callb(struct device *dev)
 {
 	pr_debug("driver suspend\n");
-	return gc_pause();
+	return gc_pause(true);
 }
 
 static int driver_resume_callb(struct device *dev)
@@ -266,13 +273,17 @@ static int driver_resume_callb(struct device *dev)
 	pr_debug("driver resume\n");
 	mutex_lock(&gc_lock);
 	gc_blocked = false;
+	if (gc_owner) {
+		gc_seen[0] = gc_seen[1] = jiffies;
+		schedule_delayed_work(&gc_guard, HZ);
+	}
 	mutex_unlock(&gc_lock);
 	return 0;
 }
 
 static void gc_shutdown(struct platform_device *pdev)
 {
-	gc_pause();
+	gc_pause(false);
 }
 
 static DEFINE_SIMPLE_DEV_PM_OPS(clevo_driver_pm_ops, driver_suspend_callb, driver_resume_callb);

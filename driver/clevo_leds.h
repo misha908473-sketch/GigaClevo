@@ -53,6 +53,7 @@ static bool dmi_string_in(enum dmi_field f, const char *str);
 #include <linux/led-class-multicolor.h>
 #include <linux/delay.h>
 #include <linux/dmi.h>
+#include "gigaclevo_model.h"
 
 #define CLEVO_KBD_BRIGHTNESS_MAX			0xff
 #define CLEVO_KBD_BRIGHTNESS_DEFAULT			0x00
@@ -70,6 +71,14 @@ static bool dmi_string_in(enum dmi_field f, const char *str);
 
 static enum clevo_kb_backlight_types clevo_kb_backlight_type = CLEVO_KB_BACKLIGHT_TYPE_NONE;
 static bool leds_initialized = false;
+static DEFINE_MUTEX(gc_led_lock);
+static bool gc_led_color_ready;
+
+static bool gc_preserve_boot_rgb(void)
+{
+	return gigaclevo_supported() &&
+	       clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB;
+}
 
 /**
  * Color scaling quirk list
@@ -163,16 +172,28 @@ static void clevo_leds_set_brightness(struct led_classdev *led_cdev __always_unu
 //    the whole keyboard brightness and not just one zone
 // This is a temporary fix until KDE handles multiple keyboard backlights correctly
 static struct led_classdev_mc clevo_mcled_cdevs[3]; // forward declaration
-static void clevo_leds_set_brightness_mc(struct led_classdev *led_cdev, enum led_brightness brightness) {
+static int clevo_leds_set_brightness_mc(struct led_classdev *led_cdev, enum led_brightness brightness) {
 	int ret;
 	u32 zone, color;
 	u8 red, green, blue;
 	struct led_classdev_mc *mcled_cdev = lcdev_to_mccdev(led_cdev);
+	struct clevo_interface_t *iface = READ_ONCE(active_clevo_interface);
 
+	if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB &&
+	    iface && iface->set_rgb) {
+		ret = iface->set_rgb(mcled_cdev->subled_info[0].intensity,
+				     mcled_cdev->subled_info[1].intensity,
+				     mcled_cdev->subled_info[2].intensity, brightness);
+		if (ret != -EOPNOTSUPP) {
+			if (!ret)
+				led_cdev->brightness = brightness;
+			return ret;
+		}
+	}
 	ret = clevo_evaluate_set_rgb_brightness(brightness);
 	if (ret) {
 		pr_debug("clevo_leds_set_brightness_mc(): clevo_evaluate_set_rgb_brightness() failed\n");
-		return;
+		return ret;
 	}
 	clevo_mcled_cdevs[0].led_cdev.brightness = brightness;
 	clevo_mcled_cdevs[1].led_cdev.brightness = brightness;
@@ -194,7 +215,68 @@ static void clevo_leds_set_brightness_mc(struct led_classdev *led_cdev, enum led
 	if (ret) {
 		pr_debug("clevo_leds_set_brightness_mc(): clevo_evaluate_set_rgb_color() failed\n");
 	}
+	return ret;
 }
+
+#include "gigaclevo_led_boot.h"
+
+static ssize_t multi_intensity_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct led_classdev_mc *mc = &clevo_mcled_cdevs[0];
+	int n;
+
+	mutex_lock(&gc_led_lock);
+	n = sysfs_emit(buf, "%u %u %u\n", mc->subled_info[0].intensity,
+		       mc->subled_info[1].intensity, mc->subled_info[2].intensity);
+	mutex_unlock(&gc_led_lock);
+	return n;
+}
+
+static ssize_t multi_intensity_store(struct device *dev, struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	char input[32], *next = input, *token;
+	u8 colors[3];
+	int i, err;
+	struct led_classdev *led = &clevo_mcled_cdevs[0].led_cdev;
+
+	if (!count || count >= sizeof(input) || memchr(buf, 0, count))
+		return -EINVAL;
+	memcpy(input, buf, count);
+	input[count] = 0;
+	for (i = 0; i < 3; i++) {
+		do {
+			token = strsep(&next, " \t\r\n");
+		} while (token && !*token);
+		if (!token || kstrtou8(token, 10, &colors[i]))
+			return -EINVAL;
+	}
+	if (next && *strim(next))
+		return -EINVAL;
+	mutex_lock(&led->led_access);
+	err = gc_led_color(colors[0], colors[1], colors[2]);
+	mutex_unlock(&led->led_access);
+	return err ? err : count;
+}
+static DEVICE_ATTR_RW(multi_intensity);
+
+static ssize_t multi_index_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "red green blue\n");
+}
+static DEVICE_ATTR_RO(multi_index);
+
+static ssize_t rgb_ready_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", READ_ONCE(gc_led_color_ready));
+}
+static DEVICE_ATTR_RO(rgb_ready);
+
+static struct attribute *gc_led_attrs[] = {
+	&dev_attr_multi_intensity.attr, &dev_attr_multi_index.attr,
+	&dev_attr_rgb_ready.attr, NULL
+};
+ATTRIBUTE_GROUPS(gc_led);
 
 static struct led_classdev clevo_led_cdev = {
 	.name = "white:" LED_FUNCTION_KBD_BACKLIGHT,
@@ -271,7 +353,7 @@ static struct led_classdev_mc clevo_mcled_cdevs[3] = {
 	{
 		.led_cdev.name = "rgb:" LED_FUNCTION_KBD_BACKLIGHT,
 		.led_cdev.max_brightness = CLEVO_KBD_BRIGHTNESS_MAX,
-		.led_cdev.brightness_set = &clevo_leds_set_brightness_mc,
+		.led_cdev.brightness_set_blocking = &clevo_leds_set_brightness_mc,
 		.led_cdev.brightness = CLEVO_KBD_BRIGHTNESS_DEFAULT,
 		.num_colors = 3,
 		.subled_info = clevo_mcled_cdevs_subleds[0]
@@ -279,7 +361,7 @@ static struct led_classdev_mc clevo_mcled_cdevs[3] = {
 	{
 		.led_cdev.name = "rgb:" LED_FUNCTION_KBD_BACKLIGHT,
 		.led_cdev.max_brightness = CLEVO_KBD_BRIGHTNESS_MAX,
-		.led_cdev.brightness_set = &clevo_leds_set_brightness_mc,
+		.led_cdev.brightness_set_blocking = &clevo_leds_set_brightness_mc,
 		.led_cdev.brightness = CLEVO_KBD_BRIGHTNESS_DEFAULT,
 		.num_colors = 3,
 		.subled_info = clevo_mcled_cdevs_subleds[1]
@@ -287,7 +369,7 @@ static struct led_classdev_mc clevo_mcled_cdevs[3] = {
 	{
 		.led_cdev.name = "rgb:" LED_FUNCTION_KBD_BACKLIGHT,
 		.led_cdev.max_brightness = CLEVO_KBD_BRIGHTNESS_MAX,
-		.led_cdev.brightness_set = &clevo_leds_set_brightness_mc,
+		.led_cdev.brightness_set_blocking = &clevo_leds_set_brightness_mc,
 		.led_cdev.brightness = CLEVO_KBD_BRIGHTNESS_DEFAULT,
 		.num_colors = 3,
 		.subled_info = clevo_mcled_cdevs_subleds[2]
@@ -374,7 +456,7 @@ int clevo_leds_init(struct platform_device *dev)
 
 	if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_FIXED_COLOR)
 		clevo_leds_set_brightness_extern(clevo_led_cdev.brightness);
-	else
+	else if (!gc_preserve_boot_rgb())
 		clevo_leds_set_color_extern(CLEVO_KB_COLOR_DEFAULT);
 
 	if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_FIXED_COLOR) {
@@ -386,9 +468,19 @@ int clevo_leds_init(struct platform_device *dev)
 		}
 	}
 	else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB) {
-		clevo_evaluate_set_keyboard_status(1);
 		pr_debug("Registering single zone rgb leds interface\n");
-		ret = devm_led_classdev_multicolor_register(&dev->dev, &clevo_mcled_cdevs[0]);
+		if (gc_preserve_boot_rgb()) {
+			struct led_classdev *led = &clevo_mcled_cdevs[0].led_cdev;
+
+			gc_led_color_ready = false;
+			led->brightness_set_blocking = gc_led_brightness;
+			led->groups = gc_led_groups;
+			led->flags |= LED_MULTI_COLOR;
+			ret = devm_led_classdev_register(&dev->dev, led);
+		} else {
+			clevo_evaluate_set_keyboard_status(1);
+			ret = devm_led_classdev_multicolor_register(&dev->dev, &clevo_mcled_cdevs[0]);
+		}
 		if (ret) {
 			pr_err("Registering single zone rgb leds interface failed\n");
 			return ret;
@@ -424,6 +516,8 @@ EXPORT_SYMBOL(clevo_leds_init);
 
 int clevo_leds_suspend(struct platform_device *dev)
 {
+	if (gc_preserve_boot_rgb() && !READ_ONCE(gc_led_color_ready))
+		return 0;
 	switch (clevo_kb_backlight_type) {
 	case CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB:
 	case CLEVO_KB_BACKLIGHT_TYPE_3_ZONE_RGB:
@@ -438,6 +532,8 @@ EXPORT_SYMBOL(clevo_leds_suspend);
 
 int clevo_leds_resume(struct platform_device *dev)
 {
+	if (gc_preserve_boot_rgb() && !READ_ONCE(gc_led_color_ready))
+		return 0;
 	switch (clevo_kb_backlight_type) {
 	case CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB:
 	case CLEVO_KB_BACKLIGHT_TYPE_3_ZONE_RGB:
@@ -456,7 +552,10 @@ int clevo_leds_remove(struct platform_device *dev) {
 			led_classdev_unregister(&clevo_led_cdev);
 		}
 		else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB) {
-			devm_led_classdev_multicolor_unregister(&dev->dev, &clevo_mcled_cdevs[0]);
+			if (gc_preserve_boot_rgb())
+				devm_led_classdev_unregister(&dev->dev, &clevo_mcled_cdevs[0].led_cdev);
+			else
+				devm_led_classdev_multicolor_unregister(&dev->dev, &clevo_mcled_cdevs[0]);
 		}
 		else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_3_ZONE_RGB) {
 			devm_led_classdev_multicolor_unregister(&dev->dev, &clevo_mcled_cdevs[0]);
@@ -483,12 +582,12 @@ void clevo_leds_restore_state_extern(void) {
 		clevo_led_cdev.brightness_set(&clevo_led_cdev, clevo_led_cdev.brightness);
 	}
 	else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB) {
-		clevo_mcled_cdevs[0].led_cdev.brightness_set(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
+		clevo_mcled_cdevs[0].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
 	}
 	else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_3_ZONE_RGB) {
-		clevo_mcled_cdevs[0].led_cdev.brightness_set(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
-		clevo_mcled_cdevs[1].led_cdev.brightness_set(&clevo_mcled_cdevs[1].led_cdev, clevo_mcled_cdevs[1].led_cdev.brightness);
-		clevo_mcled_cdevs[2].led_cdev.brightness_set(&clevo_mcled_cdevs[2].led_cdev, clevo_mcled_cdevs[2].led_cdev.brightness);
+		clevo_mcled_cdevs[0].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
+		clevo_mcled_cdevs[1].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[1].led_cdev, clevo_mcled_cdevs[1].led_cdev.brightness);
+		clevo_mcled_cdevs[2].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[2].led_cdev, clevo_mcled_cdevs[2].led_cdev.brightness);
 	}
 }
 EXPORT_SYMBOL(clevo_leds_restore_state_extern);
@@ -513,12 +612,12 @@ void clevo_leds_set_brightness_extern(enum led_brightness brightness) {
 		clevo_led_cdev.brightness_set(&clevo_led_cdev, brightness);
 	}
 	else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB) {
-		clevo_mcled_cdevs[0].led_cdev.brightness_set(&clevo_mcled_cdevs[0].led_cdev, brightness);
+		clevo_mcled_cdevs[0].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[0].led_cdev, brightness);
 	}
 	else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_3_ZONE_RGB) {
-		clevo_mcled_cdevs[0].led_cdev.brightness_set(&clevo_mcled_cdevs[0].led_cdev, brightness);
-		clevo_mcled_cdevs[1].led_cdev.brightness_set(&clevo_mcled_cdevs[1].led_cdev, brightness);
-		clevo_mcled_cdevs[2].led_cdev.brightness_set(&clevo_mcled_cdevs[2].led_cdev, brightness);
+		clevo_mcled_cdevs[0].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[0].led_cdev, brightness);
+		clevo_mcled_cdevs[1].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[1].led_cdev, brightness);
+		clevo_mcled_cdevs[2].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[2].led_cdev, brightness);
 	}
 }
 EXPORT_SYMBOL(clevo_leds_set_brightness_extern);
@@ -526,25 +625,29 @@ EXPORT_SYMBOL(clevo_leds_set_brightness_extern);
 // TODO Not used externaly, but only on init. Should not be exposed because it would require a correct
 // led_classdev_notify_brightness_hw_changed equivalent for color implementation when used outside of init.
 void clevo_leds_set_color_extern(u32 color) {
+	if (gc_preserve_boot_rgb()) {
+		gc_led_color((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+		return;
+	}
 	if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_1_ZONE_RGB) {
 		clevo_mcled_cdevs[0].subled_info[0].intensity = (color >> 16) & 0xff;
 		clevo_mcled_cdevs[0].subled_info[1].intensity = (color >> 8) & 0xff;
 		clevo_mcled_cdevs[0].subled_info[2].intensity = color & 0xff;
-		clevo_mcled_cdevs[0].led_cdev.brightness_set(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
+		clevo_mcled_cdevs[0].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
 	}
 	else if (clevo_kb_backlight_type == CLEVO_KB_BACKLIGHT_TYPE_3_ZONE_RGB) {
 		clevo_mcled_cdevs[0].subled_info[0].intensity = (color >> 16) & 0xff;
 		clevo_mcled_cdevs[0].subled_info[1].intensity = (color >> 8) & 0xff;
 		clevo_mcled_cdevs[0].subled_info[2].intensity = color & 0xff;
-		clevo_mcled_cdevs[0].led_cdev.brightness_set(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
+		clevo_mcled_cdevs[0].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[0].led_cdev, clevo_mcled_cdevs[0].led_cdev.brightness);
 		clevo_mcled_cdevs[1].subled_info[0].intensity = (color >> 16) & 0xff;
 		clevo_mcled_cdevs[1].subled_info[1].intensity = (color >> 8) & 0xff;
 		clevo_mcled_cdevs[1].subled_info[2].intensity = color & 0xff;
-		clevo_mcled_cdevs[1].led_cdev.brightness_set(&clevo_mcled_cdevs[1].led_cdev, clevo_mcled_cdevs[1].led_cdev.brightness);
+		clevo_mcled_cdevs[1].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[1].led_cdev, clevo_mcled_cdevs[1].led_cdev.brightness);
 		clevo_mcled_cdevs[2].subled_info[0].intensity = (color >> 16) & 0xff;
 		clevo_mcled_cdevs[2].subled_info[1].intensity = (color >> 8) & 0xff;
 		clevo_mcled_cdevs[2].subled_info[2].intensity = color & 0xff;
-		clevo_mcled_cdevs[2].led_cdev.brightness_set(&clevo_mcled_cdevs[2].led_cdev, clevo_mcled_cdevs[2].led_cdev.brightness);
+		clevo_mcled_cdevs[2].led_cdev.brightness_set_blocking(&clevo_mcled_cdevs[2].led_cdev, clevo_mcled_cdevs[2].led_cdev.brightness);
 	}
 }
 EXPORT_SYMBOL(clevo_leds_set_color_extern);
